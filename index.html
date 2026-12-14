@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DNA 甲基化圖譜模擬 Methylation Pattern Sim</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#160f22;color:#f0eaf8;line-height:1.55}
+header{padding:22px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:1.55rem}.sub{color:#b3a6cc;margin-top:4px}
+main{max-width:1080px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:#211735;border:1px solid #3a2a5c;border-radius:14px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+label{font-size:.88rem;color:#cbbde6;display:block}input,select{width:100%;margin-top:4px;padding:9px;border-radius:9px;border:1px solid #4c3a78;background:#180f2c;color:#f0eaf8;font:inherit}
+button{background:#c084fc;color:#2a0a45;border:0;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer;font:inherit}
+button.ghost{background:#2e2050;color:#e9defc}button:active{transform:scale(.98)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.val{color:#c084fc;font-weight:700}
+canvas{width:100%;background:#180f2c;border-radius:10px}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;background:#2e2050;font-size:.78rem;margin:2px}
+.mono{font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all}
+table{width:100%;border-collapse:collapse;font-size:.85rem}th,td{padding:6px;border-bottom:1px solid #3a2a5c;text-align:left}
+.scroll{overflow-x:auto}
+footer{max-width:1080px;margin:auto;padding:0 16px 28px;color:#9a8ab8;font-size:.82rem}
+details summary{cursor:pointer;color:#c084fc}
+</style></head><body>
+<header><h1>🟣 DNA 甲基化圖譜模擬 <span style="color:#c084fc">Methylation Pattern Sim</span></h1>
+<p class="sub">模擬 CpG 甲基化的維持（DNMT1）／新生（DNMT3）／主動去甲基化動力學、鄰近擴散耦合，以及亞硫酸氫鹽定序（bisulfite-seq）讀段生成與 β 值估計。合成示意資料。</p></header>
+<main>
+<section class="card"><h2 style="margin-top:0">表觀遺傳動力學參數</h2>
+<div class="grid">
+<label>維持甲基化保真度 p<sub>maint</sub><span class="val" id="vMaint"></span><input type="range" id="maint" min="0.5" max="1" step="0.01" value="0.95"></label>
+<label>新生甲基化率 p<sub>de novo</sub><span class="val" id="vDenovo"></span><input type="range" id="denovo" min="0" max="0.3" step="0.005" value="0.02"></label>
+<label>主動去甲基化率 p<sub>active</sub><span class="val" id="vActive"></span><input type="range" id="active" min="0" max="0.3" step="0.005" value="0"></label>
+<label>鄰近擴散耦合（鄰居甲基化時 de novo 加成）<span class="val" id="vCouple"></span><input type="range" id="couple" min="0" max="0.5" step="0.01" value="0.08"></label>
+<label>CpG 位點數<span class="val" id="vSites"></span><input type="range" id="sites" min="20" max="120" step="5" value="60"></label>
+<label>細胞（等位基因）數<span class="val" id="vCells"></span><input type="range" id="cells" min="20" max="200" step="10" value="80"></label>
+<label>世代（細胞分裂）數<span class="val" id="vGen"></span><input type="range" id="gens" min="5" max="200" step="5" value="60"></label>
+<label>初始甲基化比例<span class="val" id="vInit"></span><input type="range" id="init" min="0" max="1" step="0.05" value="0.8"></label>
+<label>隨機種子<input type="number" id="seed" value="7"></label>
+</div>
+<div class="row" style="margin-top:12px"><button id="run">▶ 模擬演化</button>
+<button class="ghost" id="presetIsland">情境：CpG 島（低甲基化）</button>
+<button class="ghost" id="presetImprint">情境：印記維持</button>
+<button class="ghost" id="presetCancer">情境：癌症高甲基化</button><span id="status"></span></div>
+</section>
+
+<section class="card"><h2 style="margin-top:0">甲基化圖譜（列＝細胞，欄＝CpG 位點，紫＝甲基化）</h2>
+<canvas id="heat" width="1000" height="320"></canvas>
+<div id="stats" style="margin-top:8px"></div></section>
+
+<section class="card"><h2 style="margin-top:0">平均甲基化隨世代變化（虛線＝無耦合解析平衡值）</h2>
+<canvas id="curve" width="1000" height="220"></canvas></section>
+
+<section class="card"><h2 style="margin-top:0">亞硫酸氫鹽定序模擬</h2>
+<div class="grid">
+<label>讀段數<span class="val" id="vReads"></span><input type="range" id="reads" min="50" max="2000" step="50" value="600"></label>
+<label>未甲基化 C 轉換率（C→U→T）<span class="val" id="vConv"></span><input type="range" id="conv" min="0.9" max="1" step="0.002" value="0.99"></label>
+<label>定序錯誤率<span class="val" id="vErr"></span><input type="range" id="err" min="0" max="0.05" step="0.002" value="0.01"></label>
+<label>每讀段涵蓋 CpG 數<span class="val" id="vSpan"></span><input type="range" id="span" min="3" max="20" step="1" value="8"></label>
+</div>
+<div class="row" style="margin-top:10px"><button id="seq">🧪 生成讀段並估計 β 值</button><span id="seqStatus"></span></div>
+<canvas id="beta" width="1000" height="220" style="margin-top:10px"></canvas>
+<p style="color:#b3a6cc;font-size:.86rem">紫點＝真實甲基化比例（細胞群），白線＝由讀段估計的 β = C/(C+T)。轉換率不足會讓未甲基化 C 殘留為 C、系統性高估 β；覆蓋深度不足則讓估計劇烈波動。</p>
+<div id="readSample" class="mono"></div>
+<details style="margin-top:10px"><summary>模型說明</summary>
+<p style="color:#cbbde6;font-size:.9rem">每個 CpG 在每次分裂以馬可夫鏈更新：已甲基化位點以 p<sub>maint</sub>·(1−p<sub>active</sub>) 保留；未甲基化位點以 p<sub>de novo</sub> + 耦合×(甲基化鄰居比例) 獲得甲基化，且甲基化鄰居同時強化維持率（區塊自我維持）。無耦合時解析平衡 β* = d / (d + 1 − m(1−a))；耦合會形成甲基化區塊（domain）並偏離此值。亞硫酸氫鹽處理：未甲基化 C 以轉換率變 T、甲基化 C 保留 C，再疊加定序錯誤。屬教學簡化模型，未含 5hmC、非 CpG 甲基化與選擇壓力。</p></details>
+</section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途；所有甲基化圖譜與定序讀段皆為合成示意資料，動力學與錯誤模型為教學簡化，不代表真實表觀基因體量測或臨床判讀。</footer>
+<script>
+"use strict";
+function createRng(seed){let x=(seed>>>0)||1;return function(){x^=x<<13;x^=x>>>17;x^=x<<5;x>>>=0;return x/4294967296;};}
+// Transition: methylated stays w.p. maint*(1-active); unmethylated gains w.p. denovo (+coupling*neighborFrac)
+function stationary(p){const stay=p.maint*(1-(p.active||0));const d=p.denovo;
+  const denom=d+(1-stay);return denom===0?0:d/denom;}
+function initState(rng,cells,sites,initFrac){const st=[];
+  for(let c=0;c<cells;c++){const row=new Uint8Array(sites);
+    for(let s=0;s<sites;s++)row[s]=rng()<initFrac?1:0;st.push(row);}
+  return st;}
+function stepGeneration(state,p,rng){const cells=state.length,sites=state[0].length;
+  const stay=p.maint*(1-(p.active||0)),couple=p.couple||0;
+  const next=state.map(r=>Uint8Array.from(r));
+  for(let c=0;c<cells;c++)for(let s=0;s<sites;s++){
+    let nb=0,cnt=0;
+    if(s>0){nb+=state[c][s-1];cnt++;}
+    if(s<sites-1){nb+=state[c][s+1];cnt++;}
+    const nbFrac=cnt?nb/cnt:0;
+    // coupling: methylated neighbours both spread (de novo gain) and reinforce maintenance
+    if(state[c][s]){const stayEff=stay+(1-stay)*Math.min(1,couple*1.5)*nbFrac;
+      next[c][s]=rng()<stayEff?1:0;}
+    else{const gain=Math.min(1,p.denovo+couple*nbFrac);
+      next[c][s]=rng()<gain?1:0;}}
+  return next;}
+function meanMeth(state){let m=0,n=0;for(const r of state)for(const v of r){m+=v;n++;}return n?m/n:0;}
+function siteBeta(state){const sites=state[0].length,out=new Float64Array(sites);
+  for(const r of state)for(let s=0;s<sites;s++)out[s]+=r[s];
+  for(let s=0;s<sites;s++)out[s]/=state.length;return out;}
+function adjacentCorrelation(state){ // Pearson corr between site s and s+1 across cells & sites
+  let n=0,sx=0,sy=0,sxy=0,sxx=0,syy=0;
+  for(const r of state)for(let s=0;s+1<r.length;s++){const x=r[s],y=r[s+1];
+    n++;sx+=x;sy+=y;sxy+=x*y;sxx+=x*x;syy+=y*y;}
+  const cov=sxy/n-(sx/n)*(sy/n),vx=sxx/n-(sx/n)**2,vy=syy/n-(sy/n)**2;
+  return(vx>0&&vy>0)?cov/Math.sqrt(vx*vy):0;}
+function simulate(opts){opts=Object.assign({maint:0.95,denovo:0.02,active:0,couple:0.08,
+  sites:60,cells:80,gens:60,init:0.8,seed:7},opts||{});
+  const rng=createRng(opts.seed);
+  let state=initState(rng,opts.cells,opts.sites,opts.init);
+  const history=[meanMeth(state)];
+  for(let g=0;g<opts.gens;g++){state=stepGeneration(state,opts,rng);history.push(meanMeth(state));}
+  return{state,history,finalMean:history[history.length-1],
+    stationary:stationary(opts),beta:siteBeta(state),
+    adjacency:adjacentCorrelation(state),opts};}
+// Bisulfite reads: sample cell + window; methylated C reads C, unmethylated C -> T w.p. conversion; then seq error flips call
+function bisulfiteReads(state,opts){opts=Object.assign({reads:600,conversion:0.99,error:0.01,span:8,seed:99},opts||{});
+  const rng=createRng(opts.seed),cells=state.length,sites=state[0].length;
+  const span=Math.min(opts.span,sites),reads=[];
+  const cCount=new Float64Array(sites),tCount=new Float64Array(sites);
+  for(let r=0;r<opts.reads;r++){const cell=Math.floor(rng()*cells);
+    const start=Math.floor(rng()*(sites-span+1));
+    let seq="";
+    for(let s=start;s<start+span;s++){const meth=state[cell][s]===1;
+      let call=meth?"C":(rng()<opts.conversion?"T":"C");
+      if(rng()<opts.error)call=call==="C"?"T":"C";
+      seq+=call;
+      if(call==="C")cCount[s]++;else tCount[s]++;}
+    reads.push({cell,start,seq});}
+  const betaHat=new Float64Array(sites),depth=new Float64Array(sites);
+  for(let s=0;s<sites;s++){depth[s]=cCount[s]+tCount[s];
+    betaHat[s]=depth[s]?cCount[s]/depth[s]:NaN;}
+  return{reads,betaHat,depth,cCount,tCount};}
+function betaError(trueBeta,hat){let mae=0,bias=0,n=0;
+  for(let s=0;s<trueBeta.length;s++){if(!isFinite(hat[s]))continue;
+    mae+=Math.abs(hat[s]-trueBeta[s]);bias+=hat[s]-trueBeta[s];n++;}
+  return n?{mae:mae/n,bias:bias/n,n}:{mae:NaN,bias:NaN,n:0};}
+const state={sim:null,seq:null};
+const $=id=>document.getElementById(id);
+function sync(){$("vMaint").textContent=" "+$("maint").value;$("vDenovo").textContent=" "+$("denovo").value;
+  $("vActive").textContent=" "+$("active").value;$("vCouple").textContent=" "+$("couple").value;
+  $("vSites").textContent=" "+$("sites").value;$("vCells").textContent=" "+$("cells").value;
+  $("vGen").textContent=" "+$("gens").value;$("vInit").textContent=" "+$("init").value;
+  $("vReads").textContent=" "+$("reads").value;$("vConv").textContent=" "+$("conv").value;
+  $("vErr").textContent=" "+$("err").value;$("vSpan").textContent=" "+$("span").value;}
+function readParams(){return{maint:+$("maint").value,denovo:+$("denovo").value,active:+$("active").value,
+  couple:+$("couple").value,sites:+$("sites").value,cells:+$("cells").value,gens:+$("gens").value,
+  init:+$("init").value,seed:+$("seed").value||7};}
+function drawHeat(sim){const cv=$("heat");if(!cv||!cv.getContext)return;const ctx=cv.getContext("2d");if(!ctx)return;
+  const W=cv.width,H=cv.height,st=sim.state,cells=st.length,sites=st[0].length;
+  const cw=W/sites,ch=H/cells;ctx.clearRect(0,0,W,H);
+  for(let c=0;c<cells;c++)for(let s=0;s<sites;s++){
+    ctx.fillStyle=st[c][s]?"#c084fc":"#2a1d47";
+    ctx.fillRect(s*cw+0.5,c*ch+0.5,Math.max(1,cw-1),Math.max(1,ch-1));}}
+function drawCurve(sim){const cv=$("curve");if(!cv||!cv.getContext)return;const ctx=cv.getContext("2d");if(!ctx)return;
+  const W=cv.width,H=cv.height,h=sim.history;
+  ctx.clearRect(0,0,W,H);ctx.strokeStyle="#3a2a5c";ctx.strokeRect(0.5,0.5,W-1,H-1);
+  const y=v=>H-14-v*(H-28),x=i=>14+i/(h.length-1)*(W-28);
+  ctx.strokeStyle="#f59e0b";ctx.setLineDash([6,4]);ctx.beginPath();
+  ctx.moveTo(0,y(sim.stationary));ctx.lineTo(W,y(sim.stationary));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#f59e0b";ctx.font="12px sans-serif";
+  ctx.fillText("解析平衡 β* = "+sim.stationary.toFixed(3),16,y(sim.stationary)-6);
+  ctx.strokeStyle="#c084fc";ctx.lineWidth=2.5;ctx.beginPath();
+  h.forEach((v,i)=>i?ctx.lineTo(x(i),y(v)):ctx.moveTo(x(i),y(v)));ctx.stroke();ctx.lineWidth=1;
+  ctx.fillStyle="#b3a6cc";ctx.fillText("世代 0 → "+(h.length-1),W-110,H-4);}
+function run(){sync();const t0=Date.now();const sim=simulate(readParams());state.sim=sim;
+  $("status").textContent=(Date.now()-t0)+" ms";
+  drawHeat(sim);drawCurve(sim);
+  $("stats").innerHTML="<span class='pill'>最終平均甲基化 <b>"+(sim.finalMean*100).toFixed(1)+"%</b></span>"+
+   "<span class='pill'>無耦合解析平衡 "+(sim.stationary*100).toFixed(1)+"%</span>"+
+   "<span class='pill'>相鄰 CpG 相關 r = "+sim.adjacency.toFixed(3)+"（耦合→區塊化）</span>"+
+   "<span class='pill'>初始 "+(sim.history[0]*100).toFixed(0)+"% → "+sim.opts.gens+" 世代後</span>";
+  runSeq();}
+function runSeq(){if(!state.sim)return;sync();
+  const res=bisulfiteReads(state.sim.state,{reads:+$("reads").value,conversion:+$("conv").value,
+    error:+$("err").value,span:+$("span").value,seed:(+$("seed").value||7)*13+5});
+  state.seq=res;
+  const err=betaError(state.sim.beta,res.betaHat);
+  const meanDepth=res.depth.reduce((a,b)=>a+b,0)/res.depth.length;
+  $("seqStatus").textContent="平均深度 "+meanDepth.toFixed(1)+"× · β MAE "+err.mae.toFixed(3)+" · 偏差 "+(err.bias>=0?"+":"")+err.bias.toFixed(3);
+  const cv=$("beta");if(cv&&cv.getContext){const ctx=cv.getContext("2d");
+    if(ctx){const W=cv.width,H=cv.height,sites=state.sim.beta.length;
+      ctx.clearRect(0,0,W,H);ctx.strokeStyle="#3a2a5c";ctx.strokeRect(0.5,0.5,W-1,H-1);
+      const y=v=>H-14-v*(H-28),x=s=>14+s/(sites-1)*(W-28);
+      ctx.strokeStyle="#f8fafc";ctx.lineWidth=2;ctx.beginPath();
+      let started=false;
+      for(let s=0;s<sites;s++){if(!isFinite(res.betaHat[s]))continue;
+        started?ctx.lineTo(x(s),y(res.betaHat[s])):ctx.moveTo(x(s),y(res.betaHat[s]));started=true;}
+      ctx.stroke();ctx.lineWidth=1;ctx.fillStyle="#c084fc";
+      for(let s=0;s<sites;s++){ctx.beginPath();ctx.arc(x(s),y(state.sim.beta[s]),3,0,7);ctx.fill();}
+      ctx.fillStyle="#b3a6cc";ctx.font="12px sans-serif";ctx.fillText("β 值（0–1）vs CpG 位點",12,16);}}
+  $("readSample").innerHTML="讀段範例（C=甲基化訊號，T=已轉換）：<br>"+
+    res.reads.slice(0,6).map(r=>"cell "+r.cell+" @CpG"+(r.start+1)+"  "+r.seq.split("").join(" ")).join("<br>");}
+function preset(p){for(const k in p)$(k).value=p[k];run();}
+$("run").onclick=run;$("seq").onclick=runSeq;
+$("presetIsland").onclick=()=>preset({maint:0.90,denovo:0.002,active:0.05,couple:0.02,init:0.5});
+$("presetImprint").onclick=()=>preset({maint:0.99,denovo:0.001,active:0,couple:0.05,init:0.5});
+$("presetCancer").onclick=()=>preset({maint:0.97,denovo:0.08,active:0,couple:0.25,init:0.1});
+for(const id of ["maint","denovo","active","couple","sites","cells","gens","init","reads","conv","err","span"])
+  $(id).addEventListener("input",sync);
+run();
+window.__app={createRng,stationary,initState,stepGeneration,meanMeth,siteBeta,
+  adjacentCorrelation,simulate,bisulfiteReads,betaError,state};
+</script></body></html>
